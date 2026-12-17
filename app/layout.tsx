@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Chat with PDF",
-  description: "Upload a PDF or TXT and ask grounded questions powered by Gemini + Qdrant.",
+  description: "Upload a PDF or TXT and ask grounded questions powered by Gemini + Supabase.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -2,9 +2,12 @@ import { PDFLoader } from "@langchain/community/document_loaders/fs/pdf";
 import { TextLoader } from "langchain/document_loaders/fs/text";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { GoogleGenerativeAIEmbeddings } from "@langchain/google-genai";
-import { QdrantVectorStore } from "@langchain/qdrant";
+import { SupabaseVectorStore } from "@langchain/community/vectorstores/supabase";
 import { TaskType } from "@google/generative-ai";
 import path from "path";
+import { DOCUMENTS_TABLE, MATCH_FUNCTION, deleteCollection, getSupabase } from "./supabase";
+
+const EMBEDDING_DIM = 3072;
 
 /**
  * Embedding model: Google `gemini-embedding-001` (3072-dim).
@@ -25,8 +28,8 @@ export interface IngestResult {
 }
 
 /**
- * Ingest a single document into a fresh Qdrant collection.
- * Pipeline: load → split (500/100) → embed → upsert.
+ * Ingest a single document into Supabase (pgvector), tagged with its own collectionId.
+ * Pipeline: load → split (500/100) → embed → insert.
  */
 export async function ingestDocument(
   filePath: string,
@@ -60,17 +63,36 @@ export async function ingestDocument(
     ...c,
     metadata: {
       ...c.metadata,
+      collectionId,
       pageNumber: (c.metadata as any)?.loc?.pageNumber ?? 1,
       chunkIndex: i,
     },
   }));
 
+  // Embed explicitly and check every vector: when Gemini rejects a batch (for example
+  // on the free-tier rate limit) the embeddings library returns empty vectors instead
+  // of throwing, which would otherwise surface later as an unclear database error.
   const embeddings = buildEmbeddings(TaskType.RETRIEVAL_DOCUMENT);
-  await QdrantVectorStore.fromDocuments(enriched, embeddings, {
-    url: process.env.QDRANT_URL!,
-    apiKey: process.env.QDRANT_API_KEY,
-    collectionName: collectionId,
+  const vectors = await embeddings.embedDocuments(enriched.map((d) => d.pageContent));
+  if (vectors.length !== enriched.length || vectors.some((v) => v.length !== EMBEDDING_DIM)) {
+    throw new Error(
+      "Embedding failed for part of the document (the Gemini API may be rate-limited). Please wait a minute and try again."
+    );
+  }
+
+  const store = new SupabaseVectorStore(embeddings, {
+    client: getSupabase(),
+    tableName: DOCUMENTS_TABLE,
+    queryName: MATCH_FUNCTION,
+    upsertBatchSize: 50, // ~50 × 3072-dim vectors per request keeps request bodies small
   });
+  try {
+    await store.addVectors(vectors, enriched);
+  } catch (err) {
+    // Don't leave a half-stored document behind.
+    await deleteCollection(collectionId).catch(() => {});
+    throw err;
+  }
 
   return { chunkCount: enriched.length };
 }

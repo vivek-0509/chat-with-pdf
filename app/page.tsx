@@ -187,7 +187,7 @@ export default function Home() {
           </div>
           <div className="brand-text">
             <div className="brand-name">Chat with PDF</div>
-            <div className="brand-sub">Gemini · Qdrant · RAG</div>
+            <div className="brand-sub">Gemini · Supabase · RAG</div>
           </div>
         </div>
 

@@ -5,7 +5,7 @@ Upload a PDF or TXT, ask questions in natural language, and get answers grounded
 - **Framework:** Next.js 15 (App Router) + TypeScript
 - **LLM:** Google Gemini (`gemini-2.5-flash`)
 - **Embeddings:** Google `gemini-embedding-001` (3072-dim)
-- **Vector DB:** Qdrant Cloud
+- **Vector DB:** Supabase (Postgres + pgvector)
 
 ---
 
@@ -13,7 +13,7 @@ Upload a PDF or TXT, ask questions in natural language, and get answers grounded
 
 - 📤 PDF / TXT upload via the browser
 - 🔍 Full RAG pipeline: chunk, embed, store, retrieve, generate
-- 🧠 **Per-document isolation**: each upload gets its own Qdrant collection
+- 🧠 **Per-document isolation**: every chunk is tagged with its document's id, and search is filtered to that id
 - 📄 **Page citations** for every answer
 - 🛑 **Hallucination-resistant**: refuses to answer outside document scope
 
@@ -31,7 +31,8 @@ Upload a PDF or TXT, ask questions in natural language, and get answers grounded
 │       ├── upload/route.ts     # POST /api/upload
 │       └── chat/route.ts       # POST /api/chat
 ├── lib/
-│   ├── ingest.ts               # chunking + embedding + Qdrant upsert
+│   ├── ingest.ts               # chunking + embedding + Supabase insert
+│   ├── supabase.ts             # server-side Supabase client
 │   └── retriever.ts            # vector search + Gemini grounded generation
 ├── package.json
 ├── next.config.mjs
@@ -48,7 +49,7 @@ Upload a PDF or TXT, ask questions in natural language, and get answers grounded
 
 - Node.js **20+**
 - A free **Gemini API key**: https://aistudio.google.com/apikey
-- A free **Qdrant Cloud** cluster: https://cloud.qdrant.io/
+- A free **Supabase** project: https://supabase.com/dashboard/new
 
 ### 2. Install
 
@@ -59,13 +60,15 @@ npm install
 cp .env.example .env.local
 ```
 
+Then, once, in the Supabase dashboard: **SQL Editor → New query**, paste the contents of [`supabase/setup.sql`](supabase/setup.sql) and click **Run**. It creates the `documents` table and the `match_documents` search function.
+
 ### 3. Configure `.env.local`
 
 | Variable | Description |
 |---|---|
 | `GEMINI_API_KEY` | API key from Google AI Studio (used for embeddings + generation). |
-| `QDRANT_URL` | Qdrant Cloud cluster URL (e.g. `https://xxxxx.qdrant.io:6333`). |
-| `QDRANT_API_KEY` | API key for the Qdrant cluster. |
+| `SUPABASE_URL` | Project URL (e.g. `https://abcdefgh.supabase.co`). Project Settings → Data API. |
+| `SUPABASE_SERVICE_ROLE_KEY` | The **secret** key (`sb_secret_...`) or legacy `service_role` key. Project Settings → API Keys. Server-only: never expose it to the browser. |
 | `PORT` | Optional, defaults to `3000`. |
 
 ### 4. Run
@@ -90,8 +93,8 @@ npm start
 | **Load** | `PDFLoader` / `TextLoader` | One Document per page (PDFs) so page numbers propagate. |
 | **Chunk** | `RecursiveCharacterTextSplitter` | `chunkSize: 500`, `chunkOverlap: 100` |
 | **Embed** | `gemini-embedding-001` (Google) | `RETRIEVAL_DOCUMENT` for indexing, `RETRIEVAL_QUERY` for queries (asymmetric, better recall) |
-| **Store** | Qdrant Cloud | One collection per document (`doc_<uuid>`), guarantees isolation |
-| **Retrieve** | Cosine similarity | Top **k=5** chunks |
+| **Store** | Supabase pgvector | One `documents` table; each chunk carries its document's id (`doc_<uuid>`) and every search is filtered to it |
+| **Retrieve** | Cosine similarity | Top **k=8** chunks, then graded by the CRAG evaluator |
 | **Generate** | `gemini-2.5-flash`, temperature 0.1 | Strict system prompt enforces document-only answers |
 
 ### Chunking strategy: why 500/100?
@@ -145,21 +148,23 @@ Response:
 
 1. Push this repo to GitHub.
 2. Import the repo on [vercel.com](https://vercel.com/).
-3. Add env vars: `GEMINI_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY`.
+3. Add env vars: `GEMINI_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
 4. Deploy.
 
 > **Vercel function note:** PDF parsing on large files can exceed the 10s default timeout. The route handlers set `maxDuration = 60`; on the Hobby tier that maps to 60s, which is enough for assignment-scale documents.
 
-### Qdrant Cloud
+### Supabase
 
-The free tier (1 GB cluster, no credit card) is sufficient. Just paste the URL + API key into Vercel's env vars.
+The free plan is sufficient. Run `supabase/setup.sql` once, then paste the project URL and secret key into Vercel's env vars. Free projects pause after a period of inactivity; restore them from the dashboard before a demo.
+
+> **Upload size on Vercel:** Vercel limits function request bodies to about 4.5 MB, so larger PDFs fail on the deployed site even though the app accepts up to 15 MB locally.
 
 ---
 
 ## 🛡️ Notes & Limitations
 
 - Uploaded files are written to `os.tmpdir()` and deleted after ingestion.
-- Each document creates a new Qdrant collection. Add a cleanup job if you expect heavy use.
+- Uploaded documents stay in the `documents` table. Add a cleanup job if you expect heavy use.
 - Scanned PDFs without a text layer won't extract text. OCR is out of scope.
 - No auth. Anyone with the URL can upload. Add auth before exposing publicly.
 

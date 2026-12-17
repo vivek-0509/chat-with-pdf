@@ -1,7 +1,8 @@
 import { GoogleGenerativeAIEmbeddings } from "@langchain/google-genai";
-import { QdrantVectorStore } from "@langchain/qdrant";
+import { SupabaseVectorStore } from "@langchain/community/vectorstores/supabase";
 import { GoogleGenerativeAI, TaskType } from "@google/generative-ai";
 import { evaluateAndRefine, CragPath, CragGrade } from "./crag";
+import { DOCUMENTS_TABLE, MATCH_FUNCTION, getSupabase } from "./supabase";
 
 const GEMINI_MODEL = "gemini-2.5-flash";
 const RETRIEVE_K = 8;
@@ -55,13 +56,15 @@ export async function queryDocument(
     taskType: TaskType.RETRIEVAL_QUERY,
   });
 
-  const vectorStore = await QdrantVectorStore.fromExistingCollection(embeddings, {
-    url: process.env.QDRANT_URL!,
-    apiKey: process.env.QDRANT_API_KEY,
-    collectionName: collectionId,
+  const vectorStore = new SupabaseVectorStore(embeddings, {
+    client: getSupabase(),
+    tableName: DOCUMENTS_TABLE,
+    queryName: MATCH_FUNCTION,
   });
 
-  const retriever = vectorStore.asRetriever({ k: RETRIEVE_K });
+  // Search only this document's chunks. An unknown collectionId simply matches
+  // nothing, which leads to the normal refusal below.
+  const retriever = vectorStore.asRetriever({ k: RETRIEVE_K, filter: { collectionId } });
   const searchedChunks = await retriever.invoke(question);
 
   if (!searchedChunks.length) {

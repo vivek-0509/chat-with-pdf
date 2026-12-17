@@ -1,7 +1,7 @@
 {
   "name": "chat-with-pdf",
   "version": "1.0.0",
-  "description": "RAG app on Next.js. Upload a PDF/TXT and chat with it. Powered by Gemini + Qdrant.",
+  "description": "RAG app on Next.js. Upload a PDF/TXT and chat with it. Powered by Gemini + Supabase (pgvector).",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -17,9 +17,8 @@
     "@langchain/community": "^0.3.30",
     "@langchain/core": "^0.3.40",
     "@langchain/google-genai": "^0.1.8",
-    "@langchain/qdrant": "^0.1.1",
     "@langchain/textsplitters": "^0.1.0",
-    "@qdrant/js-client-rest": "^1.12.0",
+    "@supabase/supabase-js": "^2.120.1",
     "langchain": "^0.3.10",
     "next": "^15.1.6",
     "pdf-parse": "1.1.1",
